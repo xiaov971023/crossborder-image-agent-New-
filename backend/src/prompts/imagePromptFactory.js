@@ -47,6 +47,16 @@ const PLAN_DEFINITIONS = [
     type: 'variant_image',
     title: 'Variant Image',
     goal: 'Show confirmed color, capacity, or specification variants only when they are user-confirmed and safe.'
+  },
+  {
+    type: 'use_case_image',
+    title: 'Use Case Image',
+    goal: 'Show practical usage scenarios, placement, or application contexts without changing the confirmed product.'
+  },
+  {
+    type: 'trust_care_image',
+    title: 'Trust and Care Image',
+    goal: 'Present confirmed care, durability, setup, or usage notes without unsupported warranty or certification claims.'
   }
 ];
 
@@ -78,10 +88,12 @@ function valueForField(productInfo, field) {
   const aliases = {
     productName: ['productName', 'name'],
     colors: ['colors', 'color'],
+    sizes: ['sizes', 'size'],
     dimensions: ['dimensions', 'sizes', 'size'],
     packageIncluded: ['packageIncluded', 'packageList'],
     compatibleDevices: ['compatibleDevices'],
     sellingPoints: ['sellingPoints'],
+    useScenarios: ['useScenarios'],
     visibleSpecs: ['visibleSpecs'],
     certifications: ['certifications'],
     capacity: ['capacity'],
@@ -330,6 +342,27 @@ function buildTextBlocks(definition, productInfo, fieldEvidence = {}, riskWarnin
     if (!hasColor && !hasCapacity && !hasModel) addMissingRisk(riskWarnings, 'variant details');
   }
 
+  if (definition.type === 'use_case_image') {
+    const scenarios = unique(valueForField(productInfo, 'useScenarios')).slice(0, 4);
+    if (scenarios.length) {
+      scenarios.forEach((scenario, index) => {
+        blocks.push(textBlock(`use-case-${index + 1}`, 'Use case', scenario, ['useScenarios']));
+      });
+      usedFields.push({ field: 'useScenarios', value: scenarios, evidenceStatus: evidenceStatus('useScenarios', productInfo, fieldEvidence).status });
+    } else {
+      addMissingRisk(riskWarnings, 'useScenarios');
+    }
+  }
+
+  if (definition.type === 'trust_care_image') {
+    const visibleSpecs = unique(valueForField(productInfo, 'visibleSpecs')).slice(0, 3);
+    const sellingPoints = unique(valueForField(productInfo, 'sellingPoints')).slice(0, 2);
+    [...visibleSpecs, ...sellingPoints].slice(0, 4).forEach((item, index) => {
+      blocks.push(textBlock(`trust-care-${index + 1}`, 'Confirmed note', item, ['visibleSpecs', 'sellingPoints']));
+    });
+    if (!blocks.length) addMissingRisk(riskWarnings, 'visibleSpecs or sellingPoints');
+  }
+
   return { blocks, usedFields };
 }
 
@@ -340,6 +373,8 @@ function buildImageElements(definition, productInfo) {
   if (definition.type === 'size_image') base.push('Use clean measurement lines only for confirmed dimensions or visible specs.');
   if (definition.type === 'lifestyle_image') base.push('Use a realistic scene without changing the product or adding nonexistent accessories.');
   if (definition.type === 'detail_image') base.push('Use close-up crops for confirmed ports, finish, and visible details.');
+  if (definition.type === 'use_case_image') base.push('Show practical user scenarios using confirmed application contexts.');
+  if (definition.type === 'trust_care_image') base.push('Use calm instruction-style panels for confirmed care, setup, or durability notes.');
   return base;
 }
 
@@ -352,7 +387,9 @@ function planLayout(definition) {
     package_image: 'Flat-lay package arrangement with labels for confirmed items.',
     lifestyle_image: 'Realistic environment, product remains the visual hero.',
     detail_image: 'Close-up detail panels around the product.',
-    variant_image: 'Clean grid or comparison layout for confirmed variants.'
+    variant_image: 'Clean grid or comparison layout for confirmed variants.',
+    use_case_image: 'Scenario-led composition with product in use and small confirmed context labels.',
+    trust_care_image: 'Instructional card layout with clean verified notes and product hero area.'
   };
   return layouts[definition.type] || definition.goal;
 }
@@ -442,12 +479,109 @@ export function refreshImagePlanPrompt({ plan, productInfo, target }) {
   });
 }
 
+function variantDimensions(productInfo = {}) {
+  const dimensions = [
+    { field: 'colors', label: 'Color', values: unique(valueForField(productInfo, 'colors')) },
+    { field: 'sizes', label: 'Size', values: unique(valueForField(productInfo, 'sizes')) },
+    { field: 'capacity', label: 'Capacity', values: unique(valueForField(productInfo, 'capacity')) },
+    { field: 'model', label: 'Model', values: unique(valueForField(productInfo, 'model')) }
+  ].filter((item) => item.values.length > 1);
+  return dimensions.slice(0, 3);
+}
+
+function cartesianProduct(dimensions = [], limit = 64) {
+  if (!dimensions.length) return [];
+  const results = [];
+  function walk(index, current) {
+    if (results.length >= limit) return;
+    if (index >= dimensions.length) {
+      results.push(current);
+      return;
+    }
+    const dimension = dimensions[index];
+    for (const value of dimension.values) {
+      walk(index + 1, [...current, { field: dimension.field, label: dimension.label, value }]);
+      if (results.length >= limit) break;
+    }
+  }
+  walk(0, []);
+  return results;
+}
+
+function buildSkuVariantPlans({ productInfo, target, rule, fieldEvidence = {}, excluded = [], evidenceSummary = {} }) {
+  const dimensions = variantDimensions(productInfo);
+  const combinations = cartesianProduct(dimensions);
+  return combinations.map((combination, index) => {
+    const label = combination.map((item) => item.value).join(' / ');
+    const plan = {
+      id: `${target.platformId}-sku-variant-image-${index + 1}`,
+      targetId: target.id,
+      type: 'sku_variant_image',
+      planGroup: 'sku_variant',
+      skuVariantSlot: index + 1,
+      variantCombination: {
+        label,
+        fields: combination
+      },
+      title: `SKU Variant Image - ${label}`,
+      description: 'Create a SKU-specific image for the confirmed variant combination.',
+      goal: `Show the confirmed product variant: ${label}.`,
+      layout: 'Single variant hero image with clear confirmed variant label and no unconfirmed specs.',
+      background: ruleBackground(rule, 'clean'),
+      productRequirements: [
+        'Show the exact confirmed product appearance from uploaded source images.',
+        `Variant focus: ${label}.`,
+        'Do not create colors, sizes, capacities, materials, or accessories outside the confirmed variant combination.'
+      ],
+      textBlocks: combination.map((item, blockIndex) => textBlock(`sku-variant-${index + 1}-${blockIndex + 1}`, item.label, item.value, [item.field])),
+      imageElements: [`Confirmed SKU variant: ${label}.`],
+      complianceNotes: baseComplianceNotes(target, rule, { type: 'variant_image' }),
+      riskWarnings: [],
+      usedConfirmedFields: combination.map((item) => ({
+        field: item.field,
+        value: [item.value],
+        evidenceStatus: evidenceStatus(item.field, productInfo, fieldEvidence).status
+      })),
+      excludedUnconfirmedFields: excluded,
+      fieldEvidenceSummary: evidenceSummary,
+      rulesSnapshot: rule,
+      platformRuleSnapshot: target.platformRuleSnapshot || null,
+      categoryRuleSnapshot: target.categoryRuleSnapshot || null,
+      canGenerate: true,
+      platform: target.rulesSnapshot.name,
+      platformId: target.platformId,
+      platformName: target.platformName || target.rulesSnapshot.name,
+      site: target.site,
+      language: target.language,
+      categoryId: target.categoryId || target.category,
+      size: rule.recommendedSize || '2000x2000',
+      status: 'planned',
+      promptVersion: PROMPT_VERSION,
+      version: 1,
+      editedByUser: false,
+      editedAt: null
+    };
+    const styledPlan = applyImageTemplateStyle(plan, {
+      sku: `${productInfo.sku || productInfo.productName || productInfo.name || target.id}-sku-${index + 1}`,
+      outputIndex: PLAN_DEFINITIONS.length + index + 1
+    });
+    styledPlan.prompt = buildPrompt({
+      definition: { type: 'sku_variant_image', goal: styledPlan.goal },
+      target,
+      productInfo,
+      rule,
+      plan: styledPlan
+    });
+    return styledPlan;
+  });
+}
+
 export function createImagePlans({ productInfo, target, task = {}, fieldEvidence = {}, inferredCandidates = [] }) {
   const rules = target.rulesSnapshot.imageTypes || {};
   const excluded = excludedFields({ ...task, inferredCandidates });
   const evidenceSummary = summarizeEvidence(productInfo, fieldEvidence);
 
-  return PLAN_DEFINITIONS.map((definition, index) => {
+  const carouselPlans = PLAN_DEFINITIONS.map((definition, index) => {
     const rule = rules[definition.type] || rules.feature_image || {};
     const riskWarnings = [];
     const { blocks, usedFields } = buildTextBlocks(definition, productInfo, fieldEvidence, riskWarnings);
@@ -468,6 +602,8 @@ export function createImagePlans({ productInfo, target, task = {}, fieldEvidence
       id: `${target.platformId}-${definition.type}-${index + 1}`,
       targetId: target.id,
       type: definition.type,
+      planGroup: 'carousel',
+      carouselSlot: index + 1,
       title: definition.title,
       description: definition.goal,
       goal: definition.goal,
@@ -505,4 +641,9 @@ export function createImagePlans({ productInfo, target, task = {}, fieldEvidence
     styledPlan.prompt = buildPrompt({ definition, target, productInfo, rule, plan: styledPlan });
     return styledPlan;
   });
+  const variantRule = rules.variant_image || rules.feature_image || {};
+  return [
+    ...carouselPlans,
+    ...buildSkuVariantPlans({ productInfo, target, rule: variantRule, fieldEvidence, excluded, evidenceSummary })
+  ];
 }
