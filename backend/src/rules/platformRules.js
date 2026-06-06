@@ -39,6 +39,10 @@ function imageRule({
   allowLifestyleScene = false,
   forbiddenElements = globalForbidden,
   severity = {},
+  recommendedWidth = 2000,
+  recommendedHeight = 2000,
+  minWidth = 1000,
+  minHeight = 1000,
   notes = ''
 } = {}) {
   return {
@@ -63,10 +67,10 @@ function imageRule({
     },
     forbiddenElements,
     file: {
-      minWidth: 1000,
-      minHeight: 1000,
-      recommendedWidth: 2000,
-      recommendedHeight: 2000,
+      minWidth,
+      minHeight,
+      recommendedWidth,
+      recommendedHeight,
       formats: ['jpg', 'jpeg', 'png']
     },
     severity: {
@@ -92,8 +96,8 @@ function imageRule({
     },
     watermarkAllowed: false,
     logoAllowed: true,
-    minSize: '1000x1000',
-    recommendedSize: '2000x2000',
+    minSize: `${minWidth}x${minHeight}`,
+    recommendedSize: `${recommendedWidth}x${recommendedHeight}`,
     productArea: `${productArea}%`,
     fileFormats: ['jpg', 'jpeg', 'png'],
     bannedElements: forbiddenElements,
@@ -126,6 +130,34 @@ const simpleMain = (notes) => imageRule({
   notes
 });
 
+const temuMain = (notes) => imageRule({
+  required: true,
+  backgroundAllowed: ['clean_neutral_or_light_commercial', 'clean_neutral', 'light_commercial'],
+  backgroundRecommended: 'clean_neutral_or_light_commercial',
+  backgroundStrict: false,
+  textAllowed: true,
+  productArea: 72,
+  allowProps: true,
+  allowLifestyleScene: false,
+  notes
+});
+
+const noonMain = (notes) => imageRule({
+  required: true,
+  backgroundAllowed: ['pure_white'],
+  backgroundRecommended: 'pure_white',
+  backgroundStrict: true,
+  textAllowed: false,
+  productArea: 82,
+  allowProps: false,
+  allowLifestyleScene: false,
+  recommendedWidth: 1500,
+  recommendedHeight: 2000,
+  minWidth: 1200,
+  minHeight: 1600,
+  notes
+});
+
 const auxiliary = (notes, overrides = {}) => imageRule({
   textAllowed: true,
   allowProps: true,
@@ -139,15 +171,19 @@ const auxiliary = (notes, overrides = {}) => imageRule({
 function imageTypesForPlatform(platformId) {
   const mainNotes = {
     amazon: 'Amazon main image: pure white background, no text, no icons, no selling points, no scene background.',
-    temu: 'Temu main image: product clear and centered, simple background, no Chinese, price, watermark, or exaggerated promotion.',
-    noon: 'Noon main image: white background preferred; no watermark, price, promotion, seller logo, or unsupported warranty text.',
+    temu: 'Temu main image: attractive product-first composition with confirmed selling points or visible specs when safe; no Chinese, price, watermark, or exaggerated promotion.',
+    noon: 'Noon main image: 3:4 pure white background, product clear and complete; no text, watermark, price, promotion, seller logo, or unsupported warranty text.',
     ozon: 'Ozon main image: product clear and complete; text and scene background are not recommended.',
     rakuten: 'Rakuten main image: product clear, simple background, avoid excessive text and promotional badges.',
     marketplace: 'Marketplace main image: product-first, no text, price, watermark, or promotional badges.'
   }[platformId];
-  const main = platformId === 'amazon' || platformId === 'noon'
+  const main = platformId === 'amazon'
     ? strictMain(mainNotes)
-    : simpleMain(mainNotes);
+    : platformId === 'noon'
+      ? noonMain(mainNotes)
+      : platformId === 'temu'
+        ? temuMain(mainNotes)
+        : simpleMain(mainNotes);
   return {
     main_image: main,
     feature_image: auxiliary('Auxiliary feature images may use target-language selling points if confirmed. No price, fake certification, watermark, or Chinese.'),

@@ -400,7 +400,7 @@ export default function BatchPage() {
     setBusy('import');
     setError('');
     try {
-      const result = await api.importBatchFolder({ folderPath, name, defaultTargets, templateId: selectedTemplateId || undefined });
+      const result = await api.importBatchFolder({ folderPath, name, defaultTargets: batchCreationDefaultTargets, templateId: selectedTemplateId || undefined });
       setBatchTask(result.batchTask);
       setAnalytics(result.batchTask?.analytics || null);
       setTemplateWarnings(result.templateWarnings || []);
@@ -467,7 +467,7 @@ export default function BatchPage() {
       const result = await api.importScannedFolders({
         folderPaths: selectedScanFolders,
         batchName: name || '扫描导入批量任务',
-        defaultTargets,
+        defaultTargets: batchCreationDefaultTargets,
         templateId: selectedTemplateId || undefined
       });
       if (result.batchTask) {
@@ -745,6 +745,8 @@ export default function BatchPage() {
     review: modeSource.modes?.review || modeSource.review?.defaultMode || 'mock',
     upload: 'dry-run'
   };
+  const requiresBatchTargetSelection = workflowModes.upload !== 'dry-run';
+  const batchCreationDefaultTargets = requiresBatchTargetSelection ? defaultTargets : [];
   const guideState = getBatchGuideState(batchTask || { skuTasks: [] });
   const currentGuideStep = guideState.steps.find((step) => step.id === guideState.currentStepId);
   const pendingConfirmSku = batchTask ? getNextPendingConfirmSku(batchTask) : null;
@@ -1326,7 +1328,12 @@ export default function BatchPage() {
             <div className="md:col-span-3">real-test: {String(providerStatus.modes?.realTestAvailable === true)} / upload mode: dry-run / realUploadEnabled=false / readyForRealUpload=false</div>
           </div>
         )}
-        <div className="mt-4">
+        {!requiresBatchTargetSelection && (
+          <div className="mt-4 rounded border border-blue-100 bg-blue-50 p-3 text-xs text-blue-700">
+            当前为图片生产流程，新建批量任务不预选发布平台；识别确认后，请在“平台规则”页面选择目标平台、站点、语言和类目。
+          </div>
+        )}
+        <div className={requiresBatchTargetSelection ? 'mt-4' : 'hidden'}>
           <div className="mb-2 text-sm font-semibold text-ink">默认目标平台</div>
           <div className="grid gap-3 md:grid-cols-3">
             {(rules?.platforms || []).map((platform) => {
@@ -1357,7 +1364,7 @@ export default function BatchPage() {
           </div>
         </div>
         <div className="mt-4">
-          <PrimaryButton busy={busy === 'import'} disabled={!folderPath || defaultTargets.length === 0} onClick={importFolder}>
+          <PrimaryButton busy={busy === 'import'} disabled={!folderPath || (requiresBatchTargetSelection && defaultTargets.length === 0)} onClick={importFolder}>
             <FolderOpen size={17} />
             导入 SKU 文件夹
           </PrimaryButton>

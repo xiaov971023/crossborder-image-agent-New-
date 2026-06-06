@@ -215,10 +215,13 @@ function platformMainImageNotes(target, rule) {
     ];
   }
   if (platformId === 'temu') {
-    return ['Temu main image: clear simple product presentation, no Chinese text, no exaggerated claims.'];
+    return [
+      'Temu main image: use an attractive product-first composition with concise confirmed selling points or visible specs when safe.',
+      'No price, discount, watermark, fake certification, Chinese text, or exaggerated claims.'
+    ];
   }
   if (platformId === 'noon') {
-    return ['Noon main image: white or neutral background, no price, promotion, watermark, or seller logo.'];
+    return ['Noon main image: 3:4 pure white background, no text, no price, promotion, watermark, or seller logo.'];
   }
   return [rule?.notes || 'Main image should be simple, compliant, and product-first.'];
 }
