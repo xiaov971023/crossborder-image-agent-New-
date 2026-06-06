@@ -26,11 +26,14 @@ import { generateImagePlans } from './imagePlanService.js';
 import { buildGenerationRequest } from './generationRequestService.js';
 import { buildExportPrompts, buildMasterMetadata, buildTargetExportMetadata } from './exportService.js';
 import { computeBatchAnalytics } from './batchAnalyticsService.js';
-
-const SUPPORTED_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
-const MAX_IMAGE_COUNT = 15;
-const MAX_IMAGE_SIZE = 10 * 1024 * 1024;
-const MAX_SKU_TOTAL_SIZE = 100 * 1024 * 1024;
+import {
+  MAX_PRODUCT_IMAGE_COUNT,
+  MAX_PRODUCT_IMAGE_SIZE,
+  MAX_SKU_TOTAL_SIZE,
+  collectAuxiliaryFilesFromFolder,
+  collectFilesRecursive,
+  isProductImageFile
+} from './auxiliaryFileService.js';
 
 function nowIso() {
   return new Date().toISOString();
@@ -50,7 +53,7 @@ function resultForSku(sku, patch = {}) {
 }
 
 function supportedImageFile(fileName) {
-  return SUPPORTED_EXTENSIONS.has(path.extname(fileName).toLowerCase());
+  return isProductImageFile(fileName);
 }
 
 async function pathExists(filePath) {
@@ -161,6 +164,109 @@ async function createSourceImagesFromFolder({ folderPath, taskId }) {
     warnings.push({ code: 'NO_VALID_IMAGES', message: 'No valid images were imported for this SKU' });
   }
   return { sourceImages, warnings };
+}
+
+async function createSourceImagesFromFolderV2({ folderPath, taskId }) {
+  const warnings = [];
+  const auxiliary = await collectAuxiliaryFilesFromFolder(folderPath);
+  warnings.push(...auxiliary.warnings);
+
+  const imageEntries = (await collectFilesRecursive(folderPath))
+    .filter((entry) => supportedImageFile(entry.name))
+    .sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+
+  if (!imageEntries.length) {
+    return {
+      sourceImages: [],
+      auxiliaryFiles: auxiliary.files,
+      auxiliaryText: auxiliary.text,
+      excludedAuxiliaryFiles: auxiliary.excluded,
+      warnings: [...warnings, { code: 'EMPTY_SKU_FOLDER', message: 'No supported images found in SKU folder' }]
+    };
+  }
+  if (imageEntries.length > MAX_PRODUCT_IMAGE_COUNT) {
+    return {
+      sourceImages: [],
+      auxiliaryFiles: auxiliary.files,
+      auxiliaryText: auxiliary.text,
+      excludedAuxiliaryFiles: auxiliary.excluded,
+      warnings,
+      error: { code: 'TOO_MANY_IMAGES', message: `A SKU can include at most ${MAX_PRODUCT_IMAGE_COUNT} product images.` }
+    };
+  }
+
+  const totalSize = await imageEntries.reduce(async (sumPromise, entry) => {
+    const sum = await sumPromise;
+    const stat = await fs.stat(entry.filePath);
+    return sum + stat.size;
+  }, Promise.resolve(0));
+  if (totalSize > MAX_SKU_TOTAL_SIZE) {
+    return {
+      sourceImages: [],
+      auxiliaryFiles: auxiliary.files,
+      auxiliaryText: auxiliary.text,
+      excludedAuxiliaryFiles: auxiliary.excluded,
+      warnings,
+      error: { code: 'SKU_TOTAL_TOO_LARGE', message: 'A single SKU image set cannot exceed 100MB.' }
+    };
+  }
+
+  await fs.mkdir(paths.uploadDir, { recursive: true });
+  const sourceImages = [];
+  for (const [index, entry] of imageEntries.entries()) {
+    const stat = await fs.stat(entry.filePath);
+    if (stat.size > MAX_PRODUCT_IMAGE_SIZE) {
+      warnings.push({ code: 'IMAGE_TOO_LARGE_SKIPPED', message: `${entry.relativePath} exceeds 10MB and was skipped` });
+      continue;
+    }
+    let metadata;
+    try {
+      metadata = await sharp(entry.filePath).metadata();
+      if (!metadata.width || !metadata.height || !['jpeg', 'png', 'webp'].includes(metadata.format)) {
+        warnings.push({ code: 'INVALID_IMAGE_SKIPPED', message: `${entry.relativePath} is not a valid jpg/png/webp image` });
+        continue;
+      }
+    } catch {
+      warnings.push({ code: 'INVALID_IMAGE_SKIPPED', message: `${entry.relativePath} is not a readable image` });
+      continue;
+    }
+
+    const originalName = decodeOriginalFileName(entry.name);
+    const displayName = getDisplayFileName(entry.name, index);
+    const storageName = sanitizeStorageFileName(entry.name, `${Date.now()}-${nanoid(8)}`);
+    const uploadPath = path.join(paths.uploadDir, storageName);
+    await fs.copyFile(entry.filePath, uploadPath);
+    sourceImages.push({
+      id: `${taskId}-source-${sourceImages.length + 1}`,
+      role: sourceImages.length === 0 ? 'main' : 'source',
+      imageIndex: sourceImages.length,
+      fileName: storageName,
+      storedName: storageName,
+      originalName,
+      displayName,
+      sourceRelativePath: entry.relativePath,
+      filePath: path.relative(paths.rootDir, uploadPath).replaceAll('\\', '/'),
+      url: `/uploads/${storageName}`,
+      previewUrl: `/uploads/${storageName}`,
+      mimeType: `image/${metadata.format === 'jpeg' ? 'jpeg' : metadata.format}`,
+      size: stat.size,
+      width: metadata.width,
+      height: metadata.height,
+      format: metadata.format
+    });
+  }
+
+  if (!sourceImages.length && !warnings.some((warning) => warning.code === 'EMPTY_SKU_FOLDER')) {
+    warnings.push({ code: 'NO_VALID_IMAGES', message: 'No valid images were imported for this SKU' });
+  }
+
+  return {
+    sourceImages,
+    auxiliaryFiles: auxiliary.files,
+    auxiliaryText: auxiliary.text,
+    excludedAuxiliaryFiles: auxiliary.excluded,
+    warnings
+  };
 }
 
 function buildBatchSummary(batchTask, tasks = []) {
@@ -297,7 +403,7 @@ export async function importBatchSkuFolders({
   for (const folder of skuFolders) {
     const skuId = folder.folderName;
     const taskId = nanoid(12);
-    const importResult = await createSourceImagesFromFolder({ folderPath: folder.folderPath, taskId });
+    const importResult = await createSourceImagesFromFolderV2({ folderPath: folder.folderPath, taskId });
     if (importResult.error || !importResult.sourceImages.length) {
       skuTasks.push({
         skuId,
@@ -322,6 +428,9 @@ export async function importBatchSkuFolders({
       status: TASK_STATUS.UPLOADED,
       sourceImages: importResult.sourceImages,
       originalImage: importResult.sourceImages[0],
+      auxiliaryFiles: importResult.auxiliaryFiles || [],
+      auxiliaryText: importResult.auxiliaryText || [],
+      excludedAuxiliaryFiles: importResult.excludedAuxiliaryFiles || [],
       productInfoRaw: null,
       productInfoConfirmed: null,
       productInfo: null,
@@ -351,6 +460,8 @@ export async function importBatchSkuFolders({
       sourceFolderPath: path.resolve(folder.folderPath),
       displayName: folder.folderName,
       imageCount: importResult.sourceImages.length,
+      auxiliaryFileCount: importResult.auxiliaryFiles?.length || 0,
+      excludedAuxiliaryFileCount: importResult.excludedAuxiliaryFiles?.length || 0,
       status: TASK_STATUS.UPLOADED,
       currentStep: 'uploaded',
       error: null,

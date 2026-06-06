@@ -26,9 +26,16 @@ import { analyzeTemplateSet } from '../services/templateAuditService.js';
 import { buildReviewReport } from '../services/reviewReportService.js';
 import { buildAutoFixPlan } from '../services/autoFixPlanService.js';
 import { executeApprovedAutoFixPlan, refreshPostFixValidation } from '../services/autoFixExecutionService.js';
+import {
+  MAX_PRODUCT_IMAGE_COUNT,
+  extractAuxiliaryText,
+  extensionOf,
+  isAuxiliaryFile,
+  isExcludedAuxiliaryFile
+} from '../services/auxiliaryFileService.js';
 
 const router = express.Router();
-const MAX_IMAGE_COUNT = 15;
+const MAX_IMAGE_COUNT = MAX_PRODUCT_IMAGE_COUNT;
 const MAX_TOTAL_UPLOAD_SIZE = 100 * 1024 * 1024;
 
 const storage = multer.diskStorage({
@@ -45,6 +52,24 @@ const storage = multer.diskStorage({
 const upload = multer({
   storage,
   limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (_req, _file, callback) => callback(null, true)
+});
+
+const auxiliaryStorage = multer.diskStorage({
+  destination: (_req, _file, callback) => {
+    fs.mkdir(paths.uploadDir, { recursive: true })
+      .then(() => callback(null, paths.uploadDir))
+      .catch(callback);
+  },
+  filename: (_req, file, callback) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    callback(null, `${Date.now()}-${nanoid(8)}-aux${ext}`);
+  }
+});
+
+const auxiliaryUpload = multer({
+  storage: auxiliaryStorage,
+  limits: { fileSize: 20 * 1024 * 1024 },
   fileFilter: (_req, _file, callback) => callback(null, true)
 });
 
@@ -319,6 +344,80 @@ router.get('/:id', asyncHandler(async (req, res) => {
   res.json({ task: withRecognitionQuality(task) });
 }));
 
+router.post('/:id/auxiliary-files', auxiliaryUpload.any(), asyncHandler(async (req, res) => {
+  const current = await requireTask(req.params.id);
+  const files = req.files || [];
+  const invalidField = files.find((file) => !['auxiliary', 'auxiliaryFile', 'auxiliaryFiles', 'files'].includes(file.fieldname));
+  if (invalidField) {
+    await Promise.all(files.map((file) => fs.rm(file.path, { force: true })));
+    const error = new Error('Only auxiliary, auxiliaryFile, auxiliaryFiles, or files fields are supported.');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (!files.length) {
+    const error = new Error('Auxiliary file is required.');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const accepted = [];
+  const text = [];
+  const excluded = [];
+  const warnings = [];
+  for (const file of files) {
+    const ext = extensionOf(file.originalname || file.filename);
+    if (isExcludedAuxiliaryFile(file.originalname || file.filename)) {
+      excluded.push({
+        originalName: file.originalname,
+        displayName: file.originalname,
+        storedName: file.filename,
+        filePath: path.relative(paths.rootDir, file.path).replaceAll('\\', '/'),
+        ext,
+        size: file.size,
+        reason: 'video_excluded'
+      });
+      continue;
+    }
+    if (!isAuxiliaryFile(file.originalname || file.filename)) {
+      await fs.rm(file.path, { force: true });
+      warnings.push({ code: 'AUXILIARY_UNSUPPORTED', message: `${file.originalname} is not a supported auxiliary document.` });
+      continue;
+    }
+    const extracted = await extractAuxiliaryText(file.path);
+    const record = {
+      id: `aux-${Date.now()}-${nanoid(6)}`,
+      originalName: file.originalname,
+      displayName: file.originalname,
+      storedName: file.filename,
+      filePath: path.relative(paths.rootDir, file.path).replaceAll('\\', '/'),
+      ext,
+      size: file.size,
+      extractionStatus: extracted.extractionStatus,
+      textLength: extracted.text.length,
+      warnings: extracted.warnings
+    };
+    accepted.push(record);
+    warnings.push(...extracted.warnings.map((warning) => ({ ...warning, fileName: file.originalname })));
+    if (extracted.text) {
+      text.push({
+        fileName: file.originalname,
+        filePath: record.filePath,
+        ext,
+        text: extracted.text
+      });
+    }
+  }
+
+  const task = await updateTask(current.id, () => ({
+    auxiliaryFiles: [...(current.auxiliaryFiles || []), ...accepted],
+    auxiliaryText: [...(current.auxiliaryText || []), ...text],
+    excludedAuxiliaryFiles: [...(current.excludedAuxiliaryFiles || []), ...excluded],
+    auxiliaryWarnings: [...(current.auxiliaryWarnings || []), ...warnings],
+    updatedAt: new Date().toISOString()
+  }));
+  res.status(201).json({ task: withRecognitionQuality(task), accepted, excluded, warnings });
+}));
+
 router.post('/upload', upload.any(), asyncHandler(async (req, res) => {
   const files = req.files || [];
   const invalidField = files.find((file) => !['image', 'images'].includes(file.fieldname));
@@ -379,6 +478,9 @@ router.post('/upload', upload.any(), asyncHandler(async (req, res) => {
     status: TASK_STATUS.UPLOADED,
     sourceImages,
     originalImage: sourceImages[0],
+    auxiliaryFiles: [],
+    auxiliaryText: [],
+    excludedAuxiliaryFiles: [],
     productInfoRaw: null,
     productInfoConfirmed: null,
     productInfo: null,

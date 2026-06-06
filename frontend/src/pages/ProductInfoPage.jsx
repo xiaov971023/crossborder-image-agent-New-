@@ -494,6 +494,8 @@ export default function ProductInfoPage() {
   const [precheckWarnings, setPrecheckWarnings] = useState([]);
   const [qualityWarning, setQualityWarning] = useState(null);
   const [riskConfirmedForSave, setRiskConfirmedForSave] = useState(false);
+  const [auxiliaryFiles, setAuxiliaryFiles] = useState([]);
+  const [uploadingAuxiliary, setUploadingAuxiliary] = useState(false);
 
   const product = useMemo(() => task?.productInfo || emptyProduct, [task]);
   const [draft, setDraft] = useState(emptyProduct);
@@ -520,6 +522,21 @@ export default function ProductInfoPage() {
       setError(err.message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function uploadAuxiliaryFiles() {
+    if (!auxiliaryFiles.length) return;
+    setUploadingAuxiliary(true);
+    setError('');
+    try {
+      const result = await api.uploadAuxiliaryFiles(taskId, auxiliaryFiles);
+      setTask(result.task);
+      setAuxiliaryFiles([]);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setUploadingAuxiliary(false);
     }
   }
 
@@ -575,6 +592,8 @@ export default function ProductInfoPage() {
   if (loading) return <div className="text-sm text-slate-500">正在加载商品信息...</div>;
 
   const sourceImages = task.sourceImages?.length ? task.sourceImages : [task.originalImage].filter(Boolean);
+  const taskAuxiliaryFiles = task.auxiliaryFiles || [];
+  const excludedAuxiliaryFiles = task.excludedAuxiliaryFiles || [];
   const canRecognize = canRunAction(task.status, 'recognize');
   const canConfirm = canRunAction(task.status, 'confirmProduct');
   const confirmReason = !draft.name ? '商品名称必填。' : actionDisabledReason(task.status, 'confirmProduct');
@@ -626,6 +645,43 @@ export default function ProductInfoPage() {
                   <div className="mt-2 truncate text-xs text-slate-500">{index + 1}. {imageDisplayName(image, index)}</div>
                 </div>
               ))}
+            </div>
+          </Section>
+
+          <Section title={`辅助识别资料（${taskAuxiliaryFiles.length} 个）`}>
+            <div className="space-y-3 text-sm text-slate-600">
+              <div className="rounded border border-blue-100 bg-blue-50 p-3 text-xs leading-5 text-blue-700">
+                可上传商品说明书、详情页、表格或文本文件，支持 txt、csv、html、pdf、xls、xlsx、doc、docx；视频文件会被排除，不参与识别。
+              </div>
+              {taskAuxiliaryFiles.length ? (
+                <div className="space-y-2">
+                  {taskAuxiliaryFiles.map((file, index) => (
+                    <div key={file.id || file.filePath || index} className="rounded border border-slate-200 bg-white p-3">
+                      <div className="font-semibold text-ink">{file.displayName || file.originalName || file.fileName}</div>
+                      <div className="mt-1 text-xs text-slate-500">
+                        {file.ext || 'file'} / {file.extractionStatus || 'recorded'} / 文本 {file.textLength || 0} 字符
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded border border-slate-200 bg-slate-50 p-3 text-xs text-slate-500">暂无辅助文件。</div>
+              )}
+              {excludedAuxiliaryFiles.length > 0 && (
+                <div className="rounded border border-amber-200 bg-amber-50 p-3 text-xs text-amber-700">
+                  已排除视频类文件 {excludedAuxiliaryFiles.length} 个。
+                </div>
+              )}
+              <input
+                type="file"
+                multiple
+                accept=".txt,.csv,.html,.htm,.pdf,.xls,.xlsx,.doc,.docx"
+                onChange={(event) => setAuxiliaryFiles(Array.from(event.target.files || []))}
+                className="block w-full text-xs text-slate-600 file:mr-3 file:rounded file:border-0 file:bg-blue-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-blue-700"
+              />
+              <PrimaryButton type="button" onClick={uploadAuxiliaryFiles} disabled={!auxiliaryFiles.length || uploadingAuxiliary}>
+                {uploadingAuxiliary ? '上传中...' : `上传辅助文件${auxiliaryFiles.length ? `（${auxiliaryFiles.length}）` : ''}`}
+              </PrimaryButton>
             </div>
           </Section>
 

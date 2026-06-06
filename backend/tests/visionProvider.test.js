@@ -212,6 +212,27 @@ test('vision prompt tells provider to separate product body colors from accents 
   assert.match(prompt, /Do not treat text color/i);
 });
 
+test('vision prompt includes auxiliary product document context', () => {
+  const prompt = buildVisionPrompt({
+    task: {
+      id: 'task-aux',
+      sourceImages: [{ displayName: 'sofa-main.jpg' }],
+      auxiliaryFiles: [
+        { originalName: 'description.html', ext: 'html', extractionStatus: 'extracted' },
+        { originalName: 'manual.pdf', ext: 'pdf', extractionStatus: 'metadata_only' }
+      ],
+      auxiliaryText: [
+        { fileName: 'description.html', text: 'Modern L-shaped sofa, chenille fabric, light gray, storage chaise.' }
+      ]
+    },
+    image: { displayName: 'sofa-main.jpg' }
+  });
+
+  assert.match(prompt, /Auxiliary product documents/i);
+  assert.match(prompt, /Modern L-shaped sofa/);
+  assert.match(prompt, /manual\.pdf/);
+});
+
 test('normalize vision result limits visibleText per image and records truncation note', () => {
   const previousPerImage = process.env.VISION_VISIBLE_TEXT_LIMIT_PER_IMAGE;
   const previousTotal = process.env.VISION_VISIBLE_TEXT_TOTAL_LIMIT;

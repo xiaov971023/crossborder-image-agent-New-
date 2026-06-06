@@ -89,6 +89,11 @@ export const api = {
     return request('/tasks/upload', { method: 'POST', body: formData });
   },
   uploadImage: (file) => api.uploadImages([file]),
+  uploadAuxiliaryFiles: (taskId, files) => {
+    const formData = new FormData();
+    Array.from(files).forEach((file) => formData.append('auxiliaryFiles', file));
+    return request(`/tasks/${taskId}/auxiliary-files`, { method: 'POST', body: formData });
+  },
   recognize: (taskId) => request(`/tasks/${taskId}/recognize`, { method: 'POST' }),
   saveProduct: (taskId, productInfo) => request(`/tasks/${taskId}/product`, {
     method: 'PATCH',

@@ -1,5 +1,23 @@
 import { getVisionRecognitionConfig } from './visionRecognitionConfig.js';
 
+function auxiliaryDocumentContext(task = {}) {
+  return {
+    files: (task.auxiliaryFiles || []).slice(0, 20).map((file) => ({
+      fileName: file.displayName || file.originalName || file.fileName,
+      relativePath: file.relativePath || null,
+      ext: file.ext || null,
+      extractionStatus: file.extractionStatus || null,
+      textLength: file.textLength || 0
+    })),
+    textSnippets: (task.auxiliaryText || []).slice(0, 8).map((item) => ({
+      fileName: item.fileName,
+      relativePath: item.relativePath || null,
+      ext: item.ext || null,
+      text: String(item.text || '').slice(0, 1500)
+    }))
+  };
+}
+
 export function buildVisionPrompt({ task, image } = {}) {
   const target = task?.targets?.[0] || {};
   const recognitionConfig = getVisionRecognitionConfig();
@@ -11,10 +29,11 @@ export function buildVisionPrompt({ task, image } = {}) {
     category: task?.category || target.category || null,
     imageFileName: image?.displayName || image?.originalName || image?.fileName || image?.storedName || null,
     imageCount: task?.sourceImages?.length || 1,
-    images: (task?.sourceImages || []).slice(0, 15).map((item, index) => ({
+    images: (task?.sourceImages || []).slice(0, 30).map((item, index) => ({
       imageIndex: index,
       imageName: item.displayName || item.originalName || item.fileName || item.storedName || `image-${index + 1}`
     })),
+    auxiliaryDocuments: auxiliaryDocumentContext(task),
     visibleTextLimits: {
       perImage: recognitionConfig.visibleTextLimitPerImage,
       total: recognitionConfig.visibleTextTotalLimit
@@ -29,8 +48,9 @@ export function buildVisionPrompt({ task, image } = {}) {
 
   return `You are a professional cross-border e-commerce product image recognition expert.
 
-Analyze the provided product images carefully and extract only information that is visible or strongly supported by the images.
-The user may provide up to 15 images for the same product or SKU. Treat them as one product evidence set.
+Analyze the provided product images and auxiliary product documents carefully.
+The user may provide up to 30 images for the same product or SKU. Treat them as one product evidence set.
+Auxiliary product documents can include product detail text, manuals, sheets, or HTML descriptions. Use them as supporting evidence for product information, but use images as the primary evidence for appearance, color, product shape, and physical visual details.
 First synthesize the core product information across all images, then record visibleText by image.
 Recognition mode is "${context.recognitionMode.mode}". In fast mode, prioritize core product fields and compliance risk text over complete OCR.
 
@@ -38,6 +58,9 @@ Return strict JSON only. Do not use Markdown. Do not include explanations outsid
 
 Context:
 ${JSON.stringify(context, null, 2)}
+
+Auxiliary product documents:
+${JSON.stringify(context.auxiliaryDocuments, null, 2)}
 
 Important rules:
 1. Do not guess uncertain information.
@@ -78,6 +101,9 @@ Important rules:
 36. Do not treat text color, title color, icon color, logo color, connector ring color, button trim, small decorative accent, packaging color, background color, or lighting color as product colors.
 37. If a color is only an accent/detail, such as an orange USB-C port ring on a black portable SSD, put it in notes or inferredCandidates instead of productInfoRaw.colors.
 38. When colors are filled, include fieldEvidence.colors and explain whether the evidence shows product body colors, confirmed variants, or only an accent/detail.
+39. If a product field is supported by auxiliary product documents, include fieldEvidence with source "user_input", fileName or relativePath, quoted text, value, and confidence.
+40. If images and auxiliary documents conflict, keep visual appearance and product identity conservative, add a note explaining the conflict, and do not merge incompatible products.
+41. Auxiliary documents may confirm sofa fabric, dimensions, package contents, assembly notes, care instructions, warranty, or variant options when explicit.
 
 Required JSON schema:
 {

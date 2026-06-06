@@ -14,7 +14,7 @@ const presets = {
     imageQuality: 75,
     visibleTextLimitPerImage: 10,
     visibleTextTotalLimit: 80,
-    maxImages: 12,
+    maxImages: 16,
     requestTimeoutMs: 300000
   },
   full: {
@@ -23,7 +23,7 @@ const presets = {
     imageQuality: 85,
     visibleTextLimitPerImage: 15,
     visibleTextTotalLimit: 120,
-    maxImages: 15,
+    maxImages: 30,
     requestTimeoutMs: 300000
   }
 };
@@ -60,7 +60,7 @@ export function getVisionRecognitionConfig(env = process.env) {
     imageQuality: numberOrDefault(env.VISION_IMAGE_QUALITY, preset.imageQuality),
     visibleTextLimitPerImage: numberOrDefault(env.VISION_VISIBLE_TEXT_LIMIT_PER_IMAGE, preset.visibleTextLimitPerImage),
     visibleTextTotalLimit: numberOrDefault(env.VISION_VISIBLE_TEXT_TOTAL_LIMIT, preset.visibleTextTotalLimit),
-    maxImages: Math.min(15, numberOrDefault(env.VISION_MAX_IMAGES_SENT, preset.maxImages)),
+    maxImages: Math.min(30, numberOrDefault(env.VISION_MAX_IMAGES_SENT, preset.maxImages)),
     requestTimeoutMs: numberOrDefault(env[modeTimeoutKey] ?? (mode === 'fast' ? undefined : env.VISION_TIMEOUT_MS), preset.requestTimeoutMs)
   };
 }
@@ -91,7 +91,7 @@ export function visionImagePriority(image = {}) {
 export function selectVisionImagesForMode(images = [], env = process.env) {
   const config = getVisionRecognitionConfig(env);
   const ranked = images
-    .slice(0, 15)
+    .slice(0, 30)
     .map((image, index) => ({ image, index, priority: visionImagePriority(image), name: imageName(image) }))
     .sort((a, b) => b.priority - a.priority || a.name.localeCompare(b.name) || a.index - b.index);
   const selected = ranked.slice(0, config.maxImages).map((entry) => entry.image);
